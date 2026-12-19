@@ -66,15 +66,17 @@ class MnotifySmsProvider(SmsProvider):
         # appear in server/proxy access logs. If mNotify adds header-based auth
         # (e.g. Authorization: Bearer), migrate the key there and remove it
         # from the URL.
+        url = f"{endpoint}?key={api_key}"
+        data = {
+            "recipient": [to_e164],
+            "message": message,
+            "sender": settings.sms_sender_id,
+            "is_schedule": False,
+            "schedule_date": ""
+        }
         response = requests.post(
-            f"{endpoint}?key={api_key}",
-            json={
-                "recipient": [to_e164],
-                "message": message,
-                "sender": settings.sms_sender_id,
-                "is_schedule": False,
-                "schedule_date": ""
-            },
+            url,
+            json=data,
             timeout=15,
         )
         response.raise_for_status()
