@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr, Field
 
 
 class AdminStatsResponse(BaseModel):
@@ -66,11 +67,11 @@ class UserAdminResponse(BaseModel):
     created_at: datetime
 
 class UserCreate(BaseModel):
-    email: str
-    password: str
-    role: str = "volunteer"
+    email: EmailStr
+    password: str = Field(..., min_length=6)
+    role: Literal["organizer", "volunteer"] = "volunteer"
 
 class UserUpdate(BaseModel):
-    role: str | None = None
+    role: Literal["organizer", "volunteer"] | None = None
     is_active: bool | None = None
-    password: str | None = None
+    password: str | None = Field(default=None, min_length=6)

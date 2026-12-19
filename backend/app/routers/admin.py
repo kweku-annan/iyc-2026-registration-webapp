@@ -365,12 +365,13 @@ def create_admin_user(
     db: Session = Depends(get_db)  # noqa: B008
 ):
     """Create a new staff user."""
-    # Check if email exists
-    if db.execute(select(User).where(User.email == payload.email)).scalar_one_or_none():
+    normalized_email = str(payload.email).strip().lower()
+    # Check if email exists (case-insensitive)
+    if db.execute(select(User).where(func.lower(User.email) == normalized_email)).scalar_one_or_none():
         raise AppError("User with this email already exists.", code="email_exists", status_code=400)
 
     user = User(
-        email=payload.email,
+        email=normalized_email,
         password_hash=hash_password(payload.password),
         role=payload.role,
         is_active=True
@@ -384,12 +385,19 @@ def create_admin_user(
 def update_admin_user(
     u_id: int,
     payload: UserUpdate,
-    db: Session = Depends(get_db)  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+    current_user: User = Depends(require_organizer),  # noqa: B008
 ):
     """Update a staff user (role, status, reset password)."""
     user = db.get(User, u_id)
     if not user:
         raise AppError("User not found", code="not_found", status_code=404)
+
+    if u_id == current_user.id:
+        if payload.is_active is False:
+            raise AppError("You cannot deactivate your own account.", code="cannot_deactivate_self", status_code=400)
+        if payload.role is not None and payload.role != current_user.role:
+            raise AppError("You cannot change your own role.", code="cannot_change_own_role", status_code=400)
 
     if payload.role is not None:
         user.role = payload.role
@@ -405,9 +413,13 @@ def update_admin_user(
 @router.delete("/users/{u_id}", dependencies=[Depends(verify_csrf)])
 def delete_admin_user(
     u_id: int,
-    db: Session = Depends(get_db)  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+    current_user: User = Depends(require_organizer),  # noqa: B008
 ):
     """Delete a staff user if they haven't checked anyone in."""
+    if u_id == current_user.id:
+        raise AppError("You cannot delete your own account.", code="cannot_delete_self", status_code=400)
+
     user = db.get(User, u_id)
     if not user:
         raise AppError("User not found", code="not_found", status_code=404)

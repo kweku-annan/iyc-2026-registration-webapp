@@ -182,3 +182,58 @@ def test_volunteer_cannot_access_users(client: TestClient, db: Session):
     client.cookies.set("session_token", headers["cookie"].split("=")[1])
     response = client.get("/admin/users", headers={"X-CSRF-Token": headers["X-CSRF-Token"]})
     assert response.status_code == 403
+
+def test_create_organizer_user_normalizes_email(client: TestClient, db: Session):
+    headers = get_auth_headers(db, "org@test.com")
+    client.cookies.set("session_token", headers["cookie"].split("=")[1])
+
+    payload = {
+        "email": "NewOrganizer@Example.com",
+        "password": "strongpassword",
+        "role": "organizer"
+    }
+    response = client.post("/admin/users", json=payload, headers={"X-CSRF-Token": headers["X-CSRF-Token"]})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["email"] == "neworganizer@example.com"
+    assert data["role"] == "organizer"
+
+def test_create_user_invalid_role_and_short_password(client: TestClient, db: Session):
+    headers = get_auth_headers(db, "org@test.com")
+    client.cookies.set("session_token", headers["cookie"].split("=")[1])
+
+    bad_role = client.post(
+        "/admin/users",
+        json={"email": "badrole@example.com", "password": "strongpassword", "role": "superadmin"},
+        headers={"X-CSRF-Token": headers["X-CSRF-Token"]},
+    )
+    assert bad_role.status_code == 422
+
+    short_pw = client.post(
+        "/admin/users",
+        json={"email": "shortpw@example.com", "password": "123", "role": "volunteer"},
+        headers={"X-CSRF-Token": headers["X-CSRF-Token"]},
+    )
+    assert short_pw.status_code == 422
+
+def test_organizer_cannot_delete_or_deactivate_self(client: TestClient, db: Session):
+    org = db.query(User).filter_by(email="org@test.com").first()
+    headers = get_auth_headers(db, "org@test.com")
+    client.cookies.set("session_token", headers["cookie"].split("=")[1])
+
+    del_resp = client.delete(f"/admin/users/{org.id}", headers={"X-CSRF-Token": headers["X-CSRF-Token"]})
+    assert del_resp.status_code == 400
+
+    deact_resp = client.patch(
+        f"/admin/users/{org.id}",
+        json={"is_active": False},
+        headers={"X-CSRF-Token": headers["X-CSRF-Token"]},
+    )
+    assert deact_resp.status_code == 400
+
+    demote_resp = client.patch(
+        f"/admin/users/{org.id}",
+        json={"role": "volunteer"},
+        headers={"X-CSRF-Token": headers["X-CSRF-Token"]},
+    )
+    assert demote_resp.status_code == 400

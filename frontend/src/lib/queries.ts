@@ -457,9 +457,21 @@ export function useUploadImage(csrfToken: string) {
 export interface UserAdmin {
   id: number;
   email: string;
-  role: string;
+  role: "organizer" | "volunteer";
   is_active: boolean;
   created_at: string;
+}
+
+export interface CreateUserPayload {
+  email: string;
+  password: string;
+  role: "organizer" | "volunteer";
+}
+
+export interface UpdateUserPayload {
+  role?: "organizer" | "volunteer";
+  is_active?: boolean;
+  password?: string;
 }
 
 export function useAdminUsers(csrfToken: string | null) {
@@ -482,7 +494,7 @@ export function useAdminUsers(csrfToken: string | null) {
 
 export function useCreateUser(csrfToken: string) {
   return useMutation({
-    mutationFn: (payload: any) =>
+    mutationFn: (payload: CreateUserPayload) =>
       fetch(`${import.meta.env.VITE_API_URL ?? "http://localhost:8000"}/admin/users`, {
         method: "POST",
         credentials: "include",
@@ -500,7 +512,7 @@ export function useCreateUser(csrfToken: string) {
 
 export function useUpdateUser(csrfToken: string) {
   return useMutation({
-    mutationFn: ({ id, payload }: { id: number; payload: any }) =>
+    mutationFn: ({ id, payload }: { id: number; payload: UpdateUserPayload }) =>
       fetch(`${import.meta.env.VITE_API_URL ?? "http://localhost:8000"}/admin/users/${id}`, {
         method: "PATCH",
         credentials: "include",

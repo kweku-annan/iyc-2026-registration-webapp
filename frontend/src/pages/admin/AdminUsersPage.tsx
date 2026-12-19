@@ -1,153 +1,660 @@
+/**
+ * Admin Staff Users page — /admin/users
+ *
+ * Allows organizers to:
+ *  - Create volunteer & organizer accounts
+ *  - Change staff roles (volunteer <-> organizer)
+ *  - Reset staff passwords
+ *  - Activate / deactivate accounts
+ *  - Delete accounts (if they have no check-in history)
+ */
+
 import { useState } from "react";
-import { useAdminAuth } from "../../lib/adminAuth";
-import { useAdminUsers, useCreateUser, useUpdateUser, useDeleteUser } from "../../lib/queries";
 import { useQueryClient } from "@tanstack/react-query";
+import { Eye, EyeOff, KeyRound, Shield, Trash2, UserCheck, UserPlus, UserX } from "lucide-react";
+import { useAdminAuth } from "../../lib/adminAuth";
+import { HttpError } from "../../lib/api";
+import {
+  useAdminUsers,
+  useCreateUser,
+  useDeleteUser,
+  useUpdateUser,
+  type UserAdmin,
+} from "../../lib/queries";
+import { useToast } from "../../components";
+
+const CARD_STYLE: React.CSSProperties = {
+  background: "rgba(255,255,255,0.05)",
+  border: "1px solid rgba(103,163,177,0.2)",
+  borderRadius: "1.25rem",
+};
+
+const INPUT_STYLE: React.CSSProperties = {
+  width: "100%",
+  background: "#0d2129",
+  border: "1px solid rgba(255,255,255,0.18)",
+  borderRadius: "0.625rem",
+  padding: "0.625rem 0.875rem",
+  color: "white",
+  fontFamily: "var(--font-sans)",
+  fontSize: "0.875rem",
+  outline: "none",
+};
 
 export function AdminUsersPage() {
-  const { csrfToken } = useAdminAuth();
+  const { user: currentUser, csrfToken } = useAdminAuth();
+  const { push: notify } = useToast();
   const queryClient = useQueryClient();
-  const { data: users, isLoading } = useAdminUsers(csrfToken);
-  
-  const createMutation = useCreateUser(csrfToken || "");
-  const updateMutation = useUpdateUser(csrfToken || "");
-  const deleteMutation = useDeleteUser(csrfToken || "");
+  const { data: users, isLoading, isError } = useAdminUsers(csrfToken);
+
+  const createMutation = useCreateUser(csrfToken);
+  const updateMutation = useUpdateUser(csrfToken);
+  const deleteMutation = useDeleteUser(csrfToken);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState("volunteer");
-  const [errorMsg, setErrorMsg] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [role, setRole] = useState<"volunteer" | "organizer">("volunteer");
+  const [formError, setFormError] = useState("");
 
-  const handleCreate = async (e: React.FormEvent) => {
+  // Inline password reset state
+  const [resetUserId, setResetUserId] = useState<number | null>(null);
+  const [newPassword, setNewPassword] = useState("");
+  const [showNewPassword, setShowNewPassword] = useState(false);
+
+  // Inline delete confirmation state
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
+  const organizersCount = users?.filter((u) => u.role === "organizer").length ?? 0;
+  const volunteersCount = users?.filter((u) => u.role === "volunteer").length ?? 0;
+
+  async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
-    setErrorMsg("");
-    if (!email || !password) return;
+    setFormError("");
+
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail || !password) {
+      setFormError("Email and password are required.");
+      return;
+    }
+    if (password.length < 6) {
+      setFormError("Password must be at least 6 characters.");
+      return;
+    }
 
     try {
-      await createMutation.mutateAsync({ email, password, role });
+      await createMutation.mutateAsync({ email: trimmedEmail, password, role });
       setEmail("");
       setPassword("");
-      queryClient.invalidateQueries({ queryKey: ["admin-users"] });
-    } catch (err: any) {
-      setErrorMsg(err.body?.detail || "Failed to create user.");
+      setShowPassword(false);
+      await queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      notify(
+        `${role === "organizer" ? "Organizer" : "Volunteer"} account created for ${trimmedEmail}.`,
+        "success"
+      );
+    } catch (err) {
+      const msg = err instanceof HttpError ? err.body.detail : "Failed to create user.";
+      setFormError(msg);
+      notify(msg, "error");
     }
-  };
+  }
 
-  const handleToggleActive = async (id: number, currentStatus: boolean) => {
+  async function handleRoleChange(target: UserAdmin, nextRole: "organizer" | "volunteer") {
+    if (target.role === nextRole) return;
     try {
-      await updateMutation.mutateAsync({ id, payload: { is_active: !currentStatus } });
-      queryClient.invalidateQueries({ queryKey: ["admin-users"] });
-    } catch (err: any) {
-      alert(err.body?.detail || "Failed to update status.");
+      await updateMutation.mutateAsync({ id: target.id, payload: { role: nextRole } });
+      await queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      notify(`Updated ${target.email} to ${nextRole}.`, "success");
+    } catch (err) {
+      const msg = err instanceof HttpError ? err.body.detail : "Failed to update role.";
+      notify(msg, "error");
     }
-  };
+  }
 
-  const handleDelete = async (id: number) => {
-    if (!confirm("Are you sure you want to delete this user? If they have checked in attendees, you should deactivate them instead.")) return;
+  async function handleToggleActive(target: UserAdmin) {
     try {
-      await deleteMutation.mutateAsync(id);
-      queryClient.invalidateQueries({ queryKey: ["admin-users"] });
-    } catch (err: any) {
-      alert(err.body?.detail || "Failed to delete user.");
+      await updateMutation.mutateAsync({
+        id: target.id,
+        payload: { is_active: !target.is_active },
+      });
+      await queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      notify(
+        `${target.email} ${target.is_active ? "deactivated" : "activated"}.`,
+        "success"
+      );
+    } catch (err) {
+      const msg = err instanceof HttpError ? err.body.detail : "Failed to update status.";
+      notify(msg, "error");
     }
-  };
+  }
 
-  if (isLoading) return <div className="p-8 text-white/50">Loading users...</div>;
+  async function handleResetPassword(e: React.FormEvent, target: UserAdmin) {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      notify("New password must be at least 6 characters.", "error");
+      return;
+    }
+    try {
+      await updateMutation.mutateAsync({
+        id: target.id,
+        payload: { password: newPassword },
+      });
+      setResetUserId(null);
+      setNewPassword("");
+      setShowNewPassword(false);
+      notify(`Password updated for ${target.email}.`, "success");
+    } catch (err) {
+      const msg = err instanceof HttpError ? err.body.detail : "Failed to reset password.";
+      notify(msg, "error");
+    }
+  }
+
+  async function handleDelete(target: UserAdmin) {
+    try {
+      await deleteMutation.mutateAsync(target.id);
+      setConfirmDeleteId(null);
+      await queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      notify(`Deleted account ${target.email}.`, "success");
+    } catch (err) {
+      const msg = err instanceof HttpError ? err.body.detail : "Failed to delete user.";
+      notify(msg, "error");
+      setConfirmDeleteId(null);
+    }
+  }
 
   return (
-    <div className="p-8 max-w-5xl mx-auto text-white">
-      <h1 className="text-3xl font-serif text-ice mb-8">Staff Users</h1>
+    <div style={{ maxWidth: 1080 }}>
+      {/* Header */}
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "flex-end",
+          justifyContent: "space-between",
+          gap: "1rem",
+          marginBottom: "1.5rem",
+        }}
+      >
+        <div>
+          <h1
+            style={{
+              fontFamily: "var(--font-serif)",
+              fontSize: "1.75rem",
+              color: "var(--color-ice)",
+              marginBottom: "0.25rem",
+            }}
+          >
+            Staff Users
+          </h1>
+          <p
+            style={{
+              fontFamily: "var(--font-sans)",
+              fontSize: "0.875rem",
+              color: "rgba(255,255,255,0.5)",
+            }}
+          >
+            Create and manage volunteer check-in accounts and organizer admin accounts.
+          </p>
+        </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-        <div className="md:col-span-1">
-          <div className="bg-white/5 border border-white/10 rounded-2xl p-6">
-            <h2 className="text-xl font-semibold mb-4 text-ice">Add User</h2>
-            <form onSubmit={handleCreate} className="space-y-4">
-              {errorMsg && <div className="p-3 text-sm text-red-200 bg-red-500/20 rounded-lg">{errorMsg}</div>}
+        <div style={{ display: "flex", gap: "0.625rem", flexWrap: "wrap" }}>
+          <span
+            style={{
+              padding: "0.35rem 0.75rem",
+              borderRadius: 999,
+              fontSize: "0.75rem",
+              fontWeight: 600,
+              background: "rgba(168,85,247,0.16)",
+              color: "#d8b4fe",
+              border: "1px solid rgba(168,85,247,0.3)",
+            }}
+          >
+            {organizersCount} {organizersCount === 1 ? "Organizer" : "Organizers"}
+          </span>
+          <span
+            style={{
+              padding: "0.35rem 0.75rem",
+              borderRadius: 999,
+              fontSize: "0.75rem",
+              fontWeight: 600,
+              background: "rgba(59,130,246,0.16)",
+              color: "#93c5fd",
+              border: "1px solid rgba(59,130,246,0.3)",
+            }}
+          >
+            {volunteersCount} {volunteersCount === 1 ? "Volunteer" : "Volunteers"}
+          </span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Create Staff Account Card */}
+        <div className="lg:col-span-1">
+          <div style={{ ...CARD_STYLE, padding: "1.5rem" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "1rem" }}>
+              <UserPlus size={18} style={{ color: "var(--color-ice)" }} />
+              <h2
+                style={{
+                  fontFamily: "var(--font-sans)",
+                  fontSize: "1.05rem",
+                  fontWeight: 600,
+                  color: "var(--color-ice)",
+                }}
+              >
+                Create Staff Account
+              </h2>
+            </div>
+
+            <form onSubmit={handleCreate} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+              {formError && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: "0.625rem 0.875rem",
+                    borderRadius: "0.625rem",
+                    fontSize: "0.8rem",
+                    color: "#fecaca",
+                    background: "rgba(239,68,68,0.18)",
+                    border: "1px solid rgba(239,68,68,0.35)",
+                  }}
+                >
+                  {formError}
+                </div>
+              )}
+
               <div>
-                <label className="block text-sm text-white/70 mb-1">Email</label>
+                <label
+                  htmlFor="staff-email"
+                  style={{ display: "block", fontSize: "0.8rem", color: "rgba(255,255,255,0.7)", marginBottom: "0.35rem" }}
+                >
+                  Email Address
+                </label>
                 <input
+                  id="staff-email"
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-deep border border-white/20 rounded-lg px-3 py-2 outline-none focus:border-ice"
+                  placeholder="staff@iyc2026.org"
+                  style={INPUT_STYLE}
                   required
                 />
               </div>
+
               <div>
-                <label className="block text-sm text-white/70 mb-1">Password</label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-deep border border-white/20 rounded-lg px-3 py-2 outline-none focus:border-ice"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-sm text-white/70 mb-1">Role</label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                  className="w-full bg-deep border border-white/20 rounded-lg px-3 py-2 outline-none focus:border-ice"
+                <label
+                  htmlFor="staff-password"
+                  style={{ display: "block", fontSize: "0.8rem", color: "rgba(255,255,255,0.7)", marginBottom: "0.35rem" }}
                 >
-                  <option value="volunteer">Volunteer (Check-in only)</option>
-                  <option value="organizer">Organizer (Full access)</option>
-                </select>
+                  Password
+                </label>
+                <div style={{ position: "relative" }}>
+                  <input
+                    id="staff-password"
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                    minLength={6}
+                    style={{ ...INPUT_STYLE, paddingRight: "2.5rem" }}
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    style={{
+                      position: "absolute",
+                      right: "0.625rem",
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      background: "transparent",
+                      border: "none",
+                      color: "rgba(255,255,255,0.5)",
+                      cursor: "pointer",
+                      padding: "0.25rem",
+                    }}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
               </div>
+
+              <div>
+                <label
+                  htmlFor="staff-role"
+                  style={{ display: "block", fontSize: "0.8rem", color: "rgba(255,255,255,0.7)", marginBottom: "0.35rem" }}
+                >
+                  Account Role
+                </label>
+                <select
+                  id="staff-role"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as "volunteer" | "organizer")}
+                  style={INPUT_STYLE}
+                >
+                  <option value="volunteer">Volunteer (Check-in access only)</option>
+                  <option value="organizer">Organizer (Full admin access)</option>
+                </select>
+                <p style={{ fontSize: "0.72rem", color: "rgba(255,255,255,0.45)", marginTop: "0.35rem" }}>
+                  {role === "organizer"
+                    ? "Organizers can manage registrations, settings, content, and staff accounts."
+                    : "Volunteers can sign in to scan tickets and check in attendees."}
+                </p>
+              </div>
+
               <button
                 type="submit"
                 disabled={createMutation.isPending}
-                className="w-full bg-ice text-primary py-2 rounded-lg font-semibold hover:bg-ice/90 disabled:opacity-50"
+                style={{
+                  width: "100%",
+                  background: "var(--color-ice)",
+                  color: "#0a1a20",
+                  padding: "0.65rem 1rem",
+                  borderRadius: "0.625rem",
+                  fontWeight: 600,
+                  fontSize: "0.875rem",
+                  border: "none",
+                  cursor: createMutation.isPending ? "not-allowed" : "pointer",
+                  opacity: createMutation.isPending ? 0.6 : 1,
+                }}
               >
-                {createMutation.isPending ? "Adding..." : "Add User"}
+                {createMutation.isPending
+                  ? "Creating..."
+                  : `Create ${role === "organizer" ? "Organizer" : "Volunteer"}`}
               </button>
             </form>
           </div>
         </div>
 
-        <div className="md:col-span-2">
-          <div className="bg-white/5 border border-white/10 rounded-2xl overflow-hidden">
-            <table className="w-full text-left">
-              <thead className="bg-white/10">
-                <tr>
-                  <th className="p-4 font-semibold text-white/70">Email</th>
-                  <th className="p-4 font-semibold text-white/70">Role</th>
-                  <th className="p-4 font-semibold text-white/70">Status</th>
-                  <th className="p-4 font-semibold text-white/70">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/10 text-sm">
-                {users?.map((u) => (
-                  <tr key={u.id} className="hover:bg-white/5">
-                    <td className="p-4 font-medium">{u.email}</td>
-                    <td className="p-4">
-                      <span className={`px-2 py-1 rounded text-xs ${u.role === 'organizer' ? 'bg-purple-500/20 text-purple-300' : 'bg-blue-500/20 text-blue-300'}`}>
-                        {u.role}
-                      </span>
-                    </td>
-                    <td className="p-4">
-                      <span className={`px-2 py-1 rounded text-xs ${u.is_active ? 'bg-green-500/20 text-green-300' : 'bg-red-500/20 text-red-300'}`}>
-                        {u.is_active ? 'Active' : 'Deactivated'}
-                      </span>
-                    </td>
-                    <td className="p-4 flex gap-2">
-                      <button
-                        onClick={() => handleToggleActive(u.id, u.is_active)}
-                        className="px-3 py-1 bg-white/10 hover:bg-white/20 rounded text-xs transition-colors"
-                      >
-                        {u.is_active ? 'Deactivate' : 'Activate'}
-                      </button>
-                      <button
-                        onClick={() => handleDelete(u.id)}
-                        className="px-3 py-1 bg-red-500/20 hover:bg-red-500/40 text-red-300 rounded text-xs transition-colors"
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        {/* Staff Users List */}
+        <div className="lg:col-span-2">
+          <div style={{ ...CARD_STYLE, overflow: "hidden" }}>
+            {isLoading ? (
+              <div style={{ padding: "2rem", textAlign: "center", color: "rgba(255,255,255,0.5)" }}>
+                Loading staff accounts...
+              </div>
+            ) : isError ? (
+              <div style={{ padding: "2rem", textAlign: "center", color: "#fca5a5" }}>
+                Failed to load staff accounts.
+              </div>
+            ) : !users || users.length === 0 ? (
+              <div style={{ padding: "2rem", textAlign: "center", color: "rgba(255,255,255,0.5)" }}>
+                No staff accounts found.
+              </div>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table className="w-full text-left" style={{ borderCollapse: "collapse" }}>
+                  <thead style={{ background: "rgba(255,255,255,0.06)" }}>
+                    <tr>
+                      <th style={{ padding: "0.875rem 1rem", fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "0.05em", color: "rgba(255,255,255,0.6)" }}>
+                        Account
+                      </th>
+                      <th style={{ padding: "0.875rem 1rem", fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "0.05em", color: "rgba(255,255,255,0.6)" }}>
+                        Role
+                      </th>
+                      <th style={{ padding: "0.875rem 1rem", fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "0.05em", color: "rgba(255,255,255,0.6)" }}>
+                        Status
+                      </th>
+                      <th style={{ padding: "0.875rem 1rem", fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "0.05em", color: "rgba(255,255,255,0.6)" }}>
+                        Actions
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {users.map((u) => {
+                      const isSelf = u.id === currentUser.id;
+                      const isResetting = resetUserId === u.id;
+                      const isConfirmingDelete = confirmDeleteId === u.id;
+
+                      return (
+                        <tr
+                          key={u.id}
+                          style={{ borderTop: "1px solid rgba(255,255,255,0.08)" }}
+                        >
+                          <td style={{ padding: "0.875rem 1rem", fontSize: "0.875rem" }}>
+                            <div style={{ fontWeight: 500, color: "white", display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                              <span>{u.email}</span>
+                              {isSelf && (
+                                <span
+                                  style={{
+                                    fontSize: "0.65rem",
+                                    padding: "0.1rem 0.45rem",
+                                    borderRadius: 999,
+                                    background: "rgba(216,245,249,0.16)",
+                                    color: "var(--color-ice)",
+                                  }}
+                                >
+                                  You
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: "0.72rem", color: "rgba(255,255,255,0.4)", marginTop: "0.15rem" }}>
+                              Added {new Date(u.created_at).toLocaleDateString()}
+                            </div>
+                          </td>
+
+                          <td style={{ padding: "0.875rem 1rem" }}>
+                            <select
+                              aria-label={`Role for ${u.email}`}
+                              value={u.role}
+                              disabled={isSelf || updateMutation.isPending}
+                              onChange={(e) =>
+                                void handleRoleChange(u, e.target.value as "organizer" | "volunteer")
+                              }
+                              style={{
+                                background: u.role === "organizer" ? "rgba(168,85,247,0.16)" : "rgba(59,130,246,0.16)",
+                                color: u.role === "organizer" ? "#e9d5ff" : "#bfdbfe",
+                                border: "1px solid rgba(255,255,255,0.15)",
+                                borderRadius: "0.5rem",
+                                padding: "0.3rem 0.5rem",
+                                fontSize: "0.75rem",
+                                fontWeight: 600,
+                                cursor: isSelf ? "not-allowed" : "pointer",
+                                opacity: isSelf ? 0.75 : 1,
+                              }}
+                            >
+                              <option value="volunteer" style={{ background: "#0d2129", color: "white" }}>
+                                Volunteer
+                              </option>
+                              <option value="organizer" style={{ background: "#0d2129", color: "white" }}>
+                                Organizer
+                              </option>
+                            </select>
+                          </td>
+
+                          <td style={{ padding: "0.875rem 1rem" }}>
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "0.3rem",
+                                padding: "0.25rem 0.6rem",
+                                borderRadius: 999,
+                                fontSize: "0.72rem",
+                                fontWeight: 600,
+                                background: u.is_active ? "rgba(34,197,94,0.16)" : "rgba(239,68,68,0.16)",
+                                color: u.is_active ? "#86efac" : "#fca5a5",
+                              }}
+                            >
+                              {u.is_active ? <UserCheck size={12} /> : <UserX size={12} />}
+                              {u.is_active ? "Active" : "Deactivated"}
+                            </span>
+                          </td>
+
+                          <td style={{ padding: "0.875rem 1rem" }}>
+                            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setResetUserId(isResetting ? null : u.id);
+                                    setNewPassword("");
+                                    setShowNewPassword(false);
+                                  }}
+                                  title="Reset password"
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "0.3rem",
+                                    padding: "0.35rem 0.6rem",
+                                    borderRadius: "0.45rem",
+                                    fontSize: "0.75rem",
+                                    background: "rgba(255,255,255,0.08)",
+                                    color: "rgba(255,255,255,0.85)",
+                                    border: "1px solid rgba(255,255,255,0.12)",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  <KeyRound size={13} /> Password
+                                </button>
+
+                                {!isSelf && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={updateMutation.isPending}
+                                      onClick={() => void handleToggleActive(u)}
+                                      style={{
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: "0.3rem",
+                                        padding: "0.35rem 0.6rem",
+                                        borderRadius: "0.45rem",
+                                        fontSize: "0.75rem",
+                                        background: "rgba(255,255,255,0.08)",
+                                        color: "rgba(255,255,255,0.85)",
+                                        border: "1px solid rgba(255,255,255,0.12)",
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      <Shield size={13} />
+                                      {u.is_active ? "Deactivate" : "Activate"}
+                                    </button>
+
+                                    {isConfirmingDelete ? (
+                                      <div style={{ display: "inline-flex", gap: "0.3rem" }}>
+                                        <button
+                                          type="button"
+                                          disabled={deleteMutation.isPending}
+                                          onClick={() => void handleDelete(u)}
+                                          style={{
+                                            padding: "0.35rem 0.6rem",
+                                            borderRadius: "0.45rem",
+                                            fontSize: "0.75rem",
+                                            fontWeight: 600,
+                                            background: "rgba(239,68,68,0.3)",
+                                            color: "#fecaca",
+                                            border: "1px solid rgba(239,68,68,0.5)",
+                                            cursor: "pointer",
+                                          }}
+                                        >
+                                          Confirm
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteId(null)}
+                                          style={{
+                                            padding: "0.35rem 0.6rem",
+                                            borderRadius: "0.45rem",
+                                            fontSize: "0.75rem",
+                                            background: "rgba(255,255,255,0.08)",
+                                            color: "rgba(255,255,255,0.7)",
+                                            border: "1px solid rgba(255,255,255,0.12)",
+                                            cursor: "pointer",
+                                          }}
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteId(u.id)}
+                                        style={{
+                                          display: "inline-flex",
+                                          alignItems: "center",
+                                          gap: "0.3rem",
+                                          padding: "0.35rem 0.6rem",
+                                          borderRadius: "0.45rem",
+                                          fontSize: "0.75rem",
+                                          background: "rgba(239,68,68,0.14)",
+                                          color: "#fca5a5",
+                                          border: "1px solid rgba(239,68,68,0.25)",
+                                          cursor: "pointer",
+                                        }}
+                                      >
+                                        <Trash2 size={13} /> Delete
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+
+                              {isResetting && (
+                                <form
+                                  onSubmit={(e) => void handleResetPassword(e, u)}
+                                  style={{ display: "flex", gap: "0.4rem", alignItems: "center", marginTop: "0.25rem" }}
+                                >
+                                  <div style={{ position: "relative", flex: 1 }}>
+                                    <input
+                                      type={showNewPassword ? "text" : "password"}
+                                      value={newPassword}
+                                      onChange={(e) => setNewPassword(e.target.value)}
+                                      placeholder="New password (min 6)"
+                                      minLength={6}
+                                      required
+                                      style={{
+                                        ...INPUT_STYLE,
+                                        padding: "0.35rem 2rem 0.35rem 0.6rem",
+                                        fontSize: "0.75rem",
+                                      }}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => setShowNewPassword((v) => !v)}
+                                      aria-label={showNewPassword ? "Hide password" : "Show password"}
+                                      style={{
+                                        position: "absolute",
+                                        right: "0.4rem",
+                                        top: "50%",
+                                        transform: "translateY(-50%)",
+                                        background: "transparent",
+                                        border: "none",
+                                        color: "rgba(255,255,255,0.5)",
+                                        cursor: "pointer",
+                                        padding: 0,
+                                      }}
+                                    >
+                                      {showNewPassword ? <EyeOff size={13} /> : <Eye size={13} />}
+                                    </button>
+                                  </div>
+                                  <button
+                                    type="submit"
+                                    disabled={updateMutation.isPending}
+                                    style={{
+                                      padding: "0.35rem 0.65rem",
+                                      borderRadius: "0.45rem",
+                                      fontSize: "0.75rem",
+                                      fontWeight: 600,
+                                      background: "var(--color-ice)",
+                                      color: "#0a1a20",
+                                      border: "none",
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    Save
+                                  </button>
+                                </form>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       </div>
