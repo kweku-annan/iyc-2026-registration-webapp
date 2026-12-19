@@ -314,3 +314,84 @@ def test_walk_in_schema_matches_online_registration(client: TestClient, db: Sess
     bad_dob = {**valid_partial, "phone": "0245556667", "date_of_birth": "21/08/1995"}
     bad_res = client.post("/checkin/walk-in", json=bad_dob, headers={"X-CSRF-Token": headers["X-CSRF-Token"]})
     assert bad_res.status_code == 422
+
+
+def test_uncheck_in_flow(client: TestClient, db: Session, monkeypatch):
+    monkeypatch.setattr("app.services.sms.settings.sms_provider", "console")
+    headers = get_auth_headers(db, "vol@test.com")
+    client.cookies.set("session_token", headers["cookie"].split("=")[1])
+
+    reg = Registration(
+        first_name="Yaw",
+        last_name="Mensah",
+        date_of_birth="1994-09-12",
+        age=32,
+        profession="Developer",
+        student_status=False,
+        location="Accra",
+        accommodation_preference="camp_site",
+        invitation_by_someone=False,
+        phone_e164="+233247778888",
+        church="Grace",
+        attended_before=False,
+        ticket_code="UNDO1234",
+        ticket_token="tok-undo",
+        source="online",
+    )
+    db.add(reg)
+    db.commit()
+
+    # Uncheck before check-in -> 400
+    err_res = client.post("/checkin/uncheck/UNDO-1234", headers={"X-CSRF-Token": headers["X-CSRF-Token"]})
+    assert err_res.status_code == 400
+
+    # Check in
+    confirm_res = client.post("/checkin/confirm/UNDO1234", headers={"X-CSRF-Token": headers["X-CSRF-Token"]})
+    assert confirm_res.status_code == 200
+
+    # Uncheck -> 200, clears checked_in_at & checked_in_by
+    undo_res = client.post("/checkin/uncheck/UNDO-1234", headers={"X-CSRF-Token": headers["X-CSRF-Token"]})
+    assert undo_res.status_code == 200
+    assert undo_res.json()["detail"] == "Check-in undone successfully."
+
+    db.expire_all()
+    updated = db.query(Registration).filter_by(ticket_code="UNDO1234").first()
+    assert updated.checked_in_at is None
+    assert updated.checked_in_by is None
+
+    # Can check in again later
+    reconfirm_res = client.post("/checkin/confirm/UNDO1234", headers={"X-CSRF-Token": headers["X-CSRF-Token"]})
+    assert reconfirm_res.status_code == 200
+
+
+def test_case_insensitive_search(client: TestClient, db: Session):
+    headers = get_auth_headers(db, "vol@test.com")
+    client.cookies.set("session_token", headers["cookie"].split("=")[1])
+
+    reg = Registration(
+        first_name="Christabel",
+        last_name="Osei",
+        other_names="Akua",
+        date_of_birth="1998-02-14",
+        age=28,
+        profession="Student",
+        student_status=True,
+        location="Accra",
+        accommodation_preference="camp_site",
+        invitation_by_someone=False,
+        phone_e164="+233240009999",
+        church="Lighthouse Chapel",
+        attended_before=False,
+        ticket_code="CASE9876",
+        ticket_token="tok-case",
+        source="online",
+    )
+    db.add(reg)
+    db.commit()
+
+    for query in ("christabel", "CHRISTABEL", "oSeI", "christabel osei", "lighthouse", "case-9876"):
+        res = client.get(f"/checkin/search?q={query}", headers={"X-CSRF-Token": headers["X-CSRF-Token"]})
+        assert res.status_code == 200, f"Failed for query={query}"
+        data = res.json()
+        assert len(data) == 1, f"Expected 1 result for query={query}, got {len(data)}"
+        assert data[0]["ticket_code"] == "CASE9876"

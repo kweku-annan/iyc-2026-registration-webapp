@@ -633,7 +633,24 @@ export function useCheckinSearch(csrfToken: string | null, query: string) {
 export function useCheckinConfirm(csrfToken: string) {
   return useMutation({
     mutationFn: (code: string) =>
-      fetch(`${import.meta.env.VITE_API_URL ?? "http://localhost:8000"}/checkin/confirm/${code}`, {
+      fetch(`${import.meta.env.VITE_API_URL ?? "http://localhost:8000"}/checkin/confirm/${encodeURIComponent(code)}`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "X-CSRF-Token": csrfToken },
+      }).then(async (res) => {
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({ detail: res.statusText }));
+          throw new HttpError(res.status, body);
+        }
+        return res.json();
+      }),
+  });
+}
+
+export function useUncheckIn(csrfToken: string) {
+  return useMutation<{ detail: string }, HttpError, string>({
+    mutationFn: (code: string) =>
+      fetch(`${import.meta.env.VITE_API_URL ?? "http://localhost:8000"}/checkin/uncheck/${encodeURIComponent(code)}`, {
         method: "POST",
         credentials: "include",
         headers: { "X-CSRF-Token": csrfToken },

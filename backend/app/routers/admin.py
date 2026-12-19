@@ -71,16 +71,23 @@ def get_registrations(
     query = db.query(Registration)
 
     if search:
-        search_pattern = f"%{search}%"
-        query = query.filter(
-            or_(
-                Registration.first_name.ilike(search_pattern),
-                Registration.last_name.ilike(search_pattern),
-                Registration.other_names.ilike(search_pattern),
-                Registration.phone_e164.ilike(search_pattern),
-                Registration.ticket_code.ilike(search_pattern)
+        clean_search = search.strip()
+        if clean_search:
+            lower_search = clean_search.lower()
+            search_pattern = f"%{lower_search}%"
+            code_pattern = f"%{clean_search.replace('-', '').lower()}%"
+            first_last = func.lower(Registration.first_name + " " + Registration.last_name)
+            query = query.filter(
+                or_(
+                    func.lower(Registration.first_name).like(search_pattern),
+                    func.lower(Registration.last_name).like(search_pattern),
+                    func.lower(func.coalesce(Registration.other_names, "")).like(search_pattern),
+                    first_last.like(search_pattern),
+                    func.lower(Registration.church).like(search_pattern),
+                    func.lower(Registration.phone_e164).like(search_pattern),
+                    func.lower(Registration.ticket_code).like(code_pattern),
+                )
             )
-        )
 
     total = query.count()
     items = query.order_by(Registration.registered_at.desc()).offset(skip).limit(limit).all()

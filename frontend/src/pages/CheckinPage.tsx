@@ -25,6 +25,7 @@ import {
   CheckCircle2,
   LogOut,
   QrCode,
+  RotateCcw,
   Search,
   User as UserIcon,
   UserPlus,
@@ -36,6 +37,7 @@ import {
   useCheckinConfirm,
   useCheckinLookup,
   useCheckinSearch,
+  useUncheckIn,
   useWalkInRegistration,
 } from "../lib/queries";
 import { FormField, Input, useToast } from "../components";
@@ -335,7 +337,9 @@ export function CheckinPage() {
   );
 
   const confirmMutation = useCheckinConfirm(csrfToken);
+  const uncheckMutation = useUncheckIn(csrfToken);
   const walkInMutation = useWalkInRegistration(csrfToken);
+  const [confirmUncheckCode, setConfirmUncheckCode] = useState<string | null>(null);
 
   // Walk-in form state (mirrors RegisterPage.tsx)
   const [walkinPhone, setWalkinPhone] = useState("");
@@ -384,6 +388,20 @@ export function CheckinPage() {
     } catch (err) {
       const msg = err instanceof HttpError ? err.body.detail : "Failed to confirm check-in.";
       notify(msg, "error");
+    }
+  }
+
+  async function handleUncheck(code: string) {
+    try {
+      await uncheckMutation.mutateAsync(code);
+      setConfirmUncheckCode(null);
+      await queryClient.invalidateQueries({ queryKey: ["checkin-lookup"] });
+      await queryClient.invalidateQueries({ queryKey: ["checkin-search"] });
+      notify(`Check-in undone for ${formatTicketCode(code)}.`, "info");
+    } catch (err) {
+      const msg = err instanceof HttpError ? err.body.detail : "Failed to undo check-in.";
+      notify(msg, "error");
+      setConfirmUncheckCode(null);
     }
   }
 
@@ -715,24 +733,73 @@ export function CheckinPage() {
                     </p>
                   </div>
 
-                  <div className="w-full sm:w-auto">
+                  <div className="w-full sm:w-auto flex flex-col gap-2">
                     {reg.checked_in_at ? (
-                      <div
-                        style={{
-                          background: "rgba(34,197,94,0.16)",
-                          border: "1px solid rgba(34,197,94,0.4)",
-                          color: "#86efac",
-                        }}
-                        className="w-full sm:w-auto inline-flex items-center justify-center sm:justify-start gap-2 px-4 py-2.5 rounded-xl"
-                      >
-                        <CheckCircle2 size={18} />
-                        <div>
-                          <div style={{ fontWeight: 600, fontSize: "0.85rem" }}>Checked In</div>
-                          <div style={{ fontSize: "0.72rem", opacity: 0.85 }}>
-                            {new Date(reg.checked_in_at).toLocaleTimeString()}
+                      <>
+                        <div
+                          style={{
+                            background: "rgba(34,197,94,0.16)",
+                            border: "1px solid rgba(34,197,94,0.4)",
+                            color: "#86efac",
+                          }}
+                          className="w-full sm:w-auto inline-flex items-center justify-center sm:justify-start gap-2 px-4 py-2.5 rounded-xl"
+                        >
+                          <CheckCircle2 size={18} />
+                          <div>
+                            <div style={{ fontWeight: 600, fontSize: "0.85rem" }}>Checked In</div>
+                            <div style={{ fontSize: "0.72rem", opacity: 0.85 }}>
+                              {new Date(reg.checked_in_at).toLocaleTimeString()}
+                            </div>
                           </div>
                         </div>
-                      </div>
+
+                        {confirmUncheckCode === reg.ticket_code ? (
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={uncheckMutation.isPending}
+                              onClick={() => void handleUncheck(reg.ticket_code)}
+                              style={{
+                                background: "rgba(239,68,68,0.28)",
+                                border: "1px solid rgba(239,68,68,0.5)",
+                                color: "#fecaca",
+                                cursor: uncheckMutation.isPending ? "not-allowed" : "pointer",
+                              }}
+                              className="flex-1 text-xs font-semibold px-3 py-2 rounded-lg min-h-[36px]"
+                            >
+                              {uncheckMutation.isPending ? "Undoing…" : "Confirm Undo"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={uncheckMutation.isPending}
+                              onClick={() => setConfirmUncheckCode(null)}
+                              style={{
+                                background: "rgba(255,255,255,0.08)",
+                                border: "1px solid rgba(255,255,255,0.15)",
+                                color: "rgba(255,255,255,0.75)",
+                                cursor: "pointer",
+                              }}
+                              className="flex-1 text-xs px-3 py-2 rounded-lg min-h-[36px]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmUncheckCode(reg.ticket_code)}
+                            style={{
+                              background: "rgba(255,255,255,0.06)",
+                              border: "1px solid rgba(255,255,255,0.16)",
+                              color: "rgba(255,255,255,0.75)",
+                              cursor: "pointer",
+                            }}
+                            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 text-xs font-medium px-3 py-2 rounded-lg min-h-[36px]"
+                          >
+                            <RotateCcw size={13} /> Undo Check-in
+                          </button>
+                        )}
+                      </>
                     ) : (
                       <button
                         type="button"

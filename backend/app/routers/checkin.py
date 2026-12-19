@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import phonenumbers
 from fastapi import APIRouter, Depends
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings as app_settings
@@ -45,28 +45,44 @@ def lookup_registration(code: str, db: Session = Depends(get_db)):
 
 @router.get("/search", response_model=list[CheckinLookupResponse])
 def search_registrations(q: str, db: Session = Depends(get_db)):
-    """Search for registrations by name, phone, or code."""
-    search_term = f"%{q}%"
-    code_search_term = f"%{_normalize_ticket_code(q)}%"
+    """Case-insensitive search for registrations by name, phone, church, or ticket code."""
+    clean_q = q.strip()
+    if not clean_q:
+        return []
+
+    lower_q = clean_q.lower()
+    search_term = f"%{lower_q}%"
+    code_search_term = f"%{_normalize_ticket_code(clean_q).lower()}%"
 
     # Try normalizing as phone
-    phone_search = q
+    phone_search = lower_q
     try:
-        parsed = phonenumbers.parse(q, "GH")
+        parsed = phonenumbers.parse(clean_q, "GH")
         if phonenumbers.is_valid_number(parsed):
-            phone_search = phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+            phone_search = phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164).lower()
     except phonenumbers.NumberParseException:
         pass
+
+    full_name = func.lower(
+        Registration.first_name
+        + " "
+        + func.coalesce(Registration.other_names + " ", "")
+        + Registration.last_name
+    )
+    first_last = func.lower(Registration.first_name + " " + Registration.last_name)
 
     regs = db.execute(
         select(Registration)
         .where(
             or_(
-                Registration.first_name.ilike(search_term),
-                Registration.last_name.ilike(search_term),
-                Registration.other_names.ilike(search_term),
-                Registration.phone_e164.ilike(f"%{phone_search}%"),
-                Registration.ticket_code.ilike(code_search_term),
+                func.lower(Registration.first_name).like(search_term),
+                func.lower(Registration.last_name).like(search_term),
+                func.lower(func.coalesce(Registration.other_names, "")).like(search_term),
+                full_name.like(search_term),
+                first_last.like(search_term),
+                func.lower(Registration.church).like(search_term),
+                func.lower(Registration.phone_e164).like(f"%{phone_search}%"),
+                func.lower(Registration.ticket_code).like(code_search_term),
             )
         )
         .order_by(Registration.first_name.asc(), Registration.last_name.asc())
@@ -110,6 +126,28 @@ def confirm_checkin(
         detail="Check-in confirmed successfully.",
         checked_in_at=reg.checked_in_at,
     )
+
+
+@router.post("/uncheck/{code}", dependencies=[Depends(verify_csrf)])
+def uncheck_checkin(
+    code: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_volunteer),
+) -> dict[str, str]:
+    """Undo a mistaken check-in for a ticket."""
+    normalized = _normalize_ticket_code(code)
+    reg = db.execute(select(Registration).where(Registration.ticket_code == normalized)).scalar_one_or_none()
+    if not reg:
+        raise AppError("Ticket not found.", code="not_found", status_code=404)
+
+    if not reg.checked_in_at:
+        raise AppError("Attendee is not currently checked in.", code="not_checked_in", status_code=400)
+
+    reg.checked_in_at = None
+    reg.checked_in_by = None
+    db.commit()
+
+    return {"detail": "Check-in undone successfully."}
 
 
 @router.post("/walk-in", response_model=CheckinLookupResponse, dependencies=[Depends(verify_csrf)])
