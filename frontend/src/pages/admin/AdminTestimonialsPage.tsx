@@ -31,7 +31,7 @@ export function AdminTestimonialsPage() {
   }
 
   return (
-    <div className="p-4 sm:p-8">
+    <div className="p-0 sm:p-4">
       <div className="mb-8">
         <h1 className="font-serif text-3xl mb-2" style={{ color: "var(--color-ice)" }}>Testimonials</h1>
         <p className="font-sans text-sm" style={{ color: "rgba(255,255,255,0.5)" }}>

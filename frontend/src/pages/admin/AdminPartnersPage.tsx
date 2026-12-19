@@ -79,8 +79,8 @@ export function AdminPartnersPage() {
   if (isLoading) return <div className="p-8 text-white/50">Loading partners...</div>;
 
   return (
-    <div className="p-8 max-w-5xl mx-auto text-white">
-      <div className="flex items-center justify-between mb-8">
+    <div className="p-0 sm:p-4 max-w-5xl mx-auto text-white">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6 sm:mb-8">
         <h1 className="text-3xl font-serif text-ice">Partners</h1>
         {!isAdding && (
           <button
@@ -180,8 +180,8 @@ export function AdminPartnersPage() {
         </form>
       )}
 
-      <div className="bg-white/5 border border-white/10 rounded-2xl overflow-hidden">
-        <table className="w-full text-left">
+      <div className="bg-white/5 border border-white/10 rounded-2xl overflow-x-auto">
+        <table className="w-full text-left" style={{ minWidth: 640 }}>
           <thead className="bg-white/10">
             <tr>
               <th className="p-4 font-semibold text-white/70">Logo</th>

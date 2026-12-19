@@ -67,6 +67,7 @@ def test_create_admin_user(client: TestClient, db: Session):
     client.cookies.set("session_token", headers["cookie"].split("=")[1])
     
     payload = {
+        "name": "New Volunteer",
         "email": "newvolunteer@example.com",
         "password": "strongpassword",
         "role": "volunteer"
@@ -74,6 +75,7 @@ def test_create_admin_user(client: TestClient, db: Session):
     response = client.post("/admin/users", json=payload, headers={"X-CSRF-Token": headers["X-CSRF-Token"]})
     assert response.status_code == 200
     data = response.json()
+    assert data["name"] == "New Volunteer"
     assert data["email"] == payload["email"]
     assert data["role"] == payload["role"]
     assert "password" not in data
@@ -87,6 +89,7 @@ def test_create_admin_user_duplicate_email(client: TestClient, db: Session):
     client.cookies.set("session_token", headers["cookie"].split("=")[1])
     
     payload = {
+        "name": "Existing Organizer",
         "email": "org@test.com",
         "password": "anotherpassword",
         "role": "organizer"
@@ -100,6 +103,7 @@ def test_update_admin_user(client: TestClient, db: Session):
     client.cookies.set("session_token", headers["cookie"].split("=")[1])
     
     payload = {
+        "name": "Update Me",
         "email": "update_me@example.com",
         "password": "oldpassword",
         "role": "volunteer"
@@ -127,6 +131,7 @@ def test_delete_admin_user_success(client: TestClient, db: Session):
     client.cookies.set("session_token", headers["cookie"].split("=")[1])
     
     payload = {
+        "name": "Delete Me",
         "email": "delete_me@example.com",
         "password": "password",
         "role": "volunteer"
@@ -145,6 +150,7 @@ def test_delete_admin_user_with_history(client: TestClient, db: Session):
     client.cookies.set("session_token", headers["cookie"].split("=")[1])
     
     payload = {
+        "name": "History User",
         "email": "history_user@example.com",
         "password": "password",
         "role": "volunteer"
@@ -188,6 +194,7 @@ def test_create_organizer_user_normalizes_email(client: TestClient, db: Session)
     client.cookies.set("session_token", headers["cookie"].split("=")[1])
 
     payload = {
+        "name": "New Organizer",
         "email": "NewOrganizer@Example.com",
         "password": "strongpassword",
         "role": "organizer"
@@ -195,8 +202,20 @@ def test_create_organizer_user_normalizes_email(client: TestClient, db: Session)
     response = client.post("/admin/users", json=payload, headers={"X-CSRF-Token": headers["X-CSRF-Token"]})
     assert response.status_code == 200
     data = response.json()
+    assert data["name"] == "New Organizer"
     assert data["email"] == "neworganizer@example.com"
     assert data["role"] == "organizer"
+
+def test_create_user_requires_name(client: TestClient, db: Session):
+    headers = get_auth_headers(db, "org@test.com")
+    client.cookies.set("session_token", headers["cookie"].split("=")[1])
+
+    missing_name = client.post(
+        "/admin/users",
+        json={"email": "noname@example.com", "password": "strongpassword", "role": "volunteer"},
+        headers={"X-CSRF-Token": headers["X-CSRF-Token"]},
+    )
+    assert missing_name.status_code == 422
 
 def test_create_user_invalid_role_and_short_password(client: TestClient, db: Session):
     headers = get_auth_headers(db, "org@test.com")
@@ -204,14 +223,14 @@ def test_create_user_invalid_role_and_short_password(client: TestClient, db: Ses
 
     bad_role = client.post(
         "/admin/users",
-        json={"email": "badrole@example.com", "password": "strongpassword", "role": "superadmin"},
+        json={"name": "Bad Role", "email": "badrole@example.com", "password": "strongpassword", "role": "superadmin"},
         headers={"X-CSRF-Token": headers["X-CSRF-Token"]},
     )
     assert bad_role.status_code == 422
 
     short_pw = client.post(
         "/admin/users",
-        json={"email": "shortpw@example.com", "password": "123", "role": "volunteer"},
+        json={"name": "Short Pw", "email": "shortpw@example.com", "password": "123", "role": "volunteer"},
         headers={"X-CSRF-Token": headers["X-CSRF-Token"]},
     )
     assert short_pw.status_code == 422

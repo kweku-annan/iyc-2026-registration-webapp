@@ -173,6 +173,7 @@ export interface PaginatedRegistrations {
 
 export interface AdminUser {
   id: number;
+  name: string;
   email: string;
   role: string;
   csrf_token: string | null;
@@ -456,6 +457,7 @@ export function useUploadImage(csrfToken: string) {
 
 export interface UserAdmin {
   id: number;
+  name: string;
   email: string;
   role: "organizer" | "volunteer";
   is_active: boolean;
@@ -463,12 +465,14 @@ export interface UserAdmin {
 }
 
 export interface CreateUserPayload {
+  name: string;
   email: string;
   password: string;
   role: "organizer" | "volunteer";
 }
 
 export interface UpdateUserPayload {
+  name?: string;
   role?: "organizer" | "volunteer";
   is_active?: boolean;
   password?: string;
@@ -553,13 +557,17 @@ export interface CheckinLookupResult {
   last_name: string;
   other_names: string | null;
   date_of_birth: string;
-  age: number;
+  age: number | null;
   profession: string;
   student_status: boolean;
   school_name: string | null;
+  location: string;
+  accommodation_preference: string;
   invitation_by_someone: boolean;
   invitation_by_who: string | null;
+  attended_before: boolean;
   phone_e164: string;
+  email: string | null;
   church: string;
   ticket_code: string;
   registered_at: string;
@@ -567,11 +575,29 @@ export interface CheckinLookupResult {
   source: string;
 }
 
+export interface WalkInPayload {
+  first_name: string;
+  last_name: string;
+  other_names?: string | null;
+  date_of_birth: string;
+  profession: string;
+  student_status: boolean;
+  school_name?: string | null;
+  location: string;
+  accommodation_preference: "camp_site" | "hotel" | "hostel";
+  invitation_by_someone: boolean;
+  invitation_by_who?: string | null;
+  phone: string;
+  email?: string | null;
+  church: string;
+  attended_before: boolean;
+}
+
 export function useCheckinLookup(csrfToken: string | null, code: string) {
   return useQuery<CheckinLookupResult, Error>({
     queryKey: ["checkin-lookup", code],
     queryFn: () =>
-      fetch(`${import.meta.env.VITE_API_URL ?? "http://localhost:8000"}/checkin/lookup/${code}`, {
+      fetch(`${import.meta.env.VITE_API_URL ?? "http://localhost:8000"}/checkin/lookup/${encodeURIComponent(code)}`, {
         credentials: "include",
         headers: { "X-CSRF-Token": csrfToken ?? "" },
       }).then(async (res) => {
@@ -582,6 +608,7 @@ export function useCheckinLookup(csrfToken: string | null, code: string) {
         return res.json();
       }),
     enabled: !!csrfToken && !!code,
+    retry: false,
   });
 }
 
@@ -621,8 +648,8 @@ export function useCheckinConfirm(csrfToken: string) {
 }
 
 export function useWalkInRegistration(csrfToken: string) {
-  return useMutation({
-    mutationFn: (payload: any) =>
+  return useMutation<CheckinLookupResult, HttpError, WalkInPayload>({
+    mutationFn: (payload: WalkInPayload) =>
       fetch(`${import.meta.env.VITE_API_URL ?? "http://localhost:8000"}/checkin/walk-in`, {
         method: "POST",
         credentials: "include",

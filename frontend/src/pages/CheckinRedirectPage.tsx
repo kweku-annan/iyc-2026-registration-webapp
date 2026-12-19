@@ -8,16 +8,25 @@ export function CheckinRedirectPage() {
   const { user } = useAdminAuth();
 
   useEffect(() => {
-    if (!user) {
-      navigate(`/admin/login?next=/c/${code}`);
-    } else {
-      navigate(`/check-in?code=${code}`);
-    }
+    if (!user) return;
+    const normalized = (code ?? "").replace(/-/g, "").trim().toUpperCase();
+    navigate(normalized ? `/check-in?code=${encodeURIComponent(normalized)}` : "/check-in", {
+      replace: true,
+    });
   }, [user, navigate, code]);
 
   return (
-    <div className="min-h-screen bg-deep flex items-center justify-center">
-      <div className="text-white/50 text-lg">Redirecting...</div>
+    <div
+      style={{
+        minHeight: "100dvh",
+        background: "#0a1a20",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        color: "rgba(255,255,255,0.6)",
+      }}
+    >
+      Redirecting to check-in…
     </div>
   );
 }

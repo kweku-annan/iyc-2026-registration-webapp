@@ -21,6 +21,7 @@ import { api, HttpError } from "./api";
 
 export interface AdminUser {
   id: number;
+  name: string;
   email: string;
   role: string;
   csrf_token: string | null;
@@ -56,7 +57,12 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       setStatus("unauthenticated");
       if (err instanceof HttpError && err.status === 401) {
-        navigate("/admin/login", { replace: true });
+        const nextPath = `${window.location.pathname}${window.location.search}`;
+        const loginUrl =
+          nextPath && !nextPath.startsWith("/admin/login")
+            ? `/admin/login?next=${encodeURIComponent(nextPath)}`
+            : "/admin/login";
+        navigate(loginUrl, { replace: true });
       }
     }
   }, [navigate]);

@@ -6,7 +6,7 @@
  */
 
 import { useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -26,7 +26,16 @@ const BORDER = "rgba(103,163,177,0.25)";
 
 export function AdminLoginPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const login = useAdminLogin();
+
+  const rawNext = searchParams.get("next");
+  const safeNext = rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : null;
+
+  function destinationForRole(role: string): string {
+    if (safeNext) return safeNext;
+    return role === "organizer" ? "/admin/dashboard" : "/check-in";
+  }
 
   const {
     register,
@@ -35,20 +44,26 @@ export function AdminLoginPage() {
     formState: { errors, isSubmitting },
   } = useForm<LoginForm>({ resolver: zodResolver(loginSchema) });
 
-  // If already authenticated, go straight to dashboard
+  // If already authenticated, go straight to appropriate landing page
   useEffect(() => {
     // Quiet check — errors just mean we stay on the login page
     fetch(`${import.meta.env.VITE_API_URL ?? "http://localhost:8000"}/auth/me`, {
       credentials: "include",
-    }).then((r) => {
-      if (r.ok) navigate("/admin/dashboard", { replace: true });
-    }).catch(() => undefined);
-  }, [navigate]);
+    })
+      .then(async (r) => {
+        if (r.ok) {
+          const me = (await r.json()) as { role?: string };
+          const target = safeNext ?? (me.role === "organizer" ? "/admin/dashboard" : "/check-in");
+          navigate(target, { replace: true });
+        }
+      })
+      .catch(() => undefined);
+  }, [navigate, safeNext]);
 
   async function onSubmit(data: LoginForm) {
     try {
-      await login.mutateAsync(data);
-      navigate("/admin/dashboard", { replace: true });
+      const me = await login.mutateAsync(data);
+      navigate(destinationForRole(me.role), { replace: true });
     } catch (err) {
       const msg =
         err instanceof HttpError

@@ -371,6 +371,7 @@ def create_admin_user(
         raise AppError("User with this email already exists.", code="email_exists", status_code=400)
 
     user = User(
+        name=payload.name.strip(),
         email=normalized_email,
         password_hash=hash_password(payload.password),
         role=payload.role,
@@ -399,6 +400,8 @@ def update_admin_user(
         if payload.role is not None and payload.role != current_user.role:
             raise AppError("You cannot change your own role.", code="cannot_change_own_role", status_code=400)
 
+    if payload.name is not None:
+        user.name = payload.name.strip()
     if payload.role is not None:
         user.role = payload.role
     if payload.is_active is not None:

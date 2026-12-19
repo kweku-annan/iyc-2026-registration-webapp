@@ -74,6 +74,7 @@ def login(
 
     return UserResponse(
         id=user.id,
+        name=user.name,
         email=user.email,
         role=user.role,
         csrf_token=csrf_token
@@ -99,6 +100,7 @@ def get_me(current_user: User = Depends(get_current_user)) -> UserResponse:  # n
     """Get the currently logged-in user."""
     return UserResponse(
         id=current_user.id,
+        name=current_user.name,
         email=current_user.email,
         role=current_user.role,
         csrf_token=getattr(current_user, "_csrf_token", None)

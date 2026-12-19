@@ -12,7 +12,7 @@ import { useState } from "react";
 import { Link, NavLink, Outlet } from "react-router-dom";
 import { AdminAuthProvider, useAdminAuth } from "../../lib/adminAuth";
 
-import { LayoutDashboard, Users, MessageSquare, Settings, LogOut, Briefcase, Images, UserCog } from "lucide-react";
+import { LayoutDashboard, Users, MessageSquare, Settings, LogOut, Briefcase, Images, UserCog, QrCode, ShieldAlert } from "lucide-react";
 
 const DARK = "#0a1a20";
 const SIDEBAR_BG = "#0d2129";
@@ -21,6 +21,7 @@ const SIDEBAR_W = 220;
 const NAV_LINKS = [
   { to: "/admin/dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} /> },
   { to: "/admin/registrations", label: "Registrants", icon: <Users size={18} /> },
+  { to: "/check-in", label: "Check-in", icon: <QrCode size={18} /> },
   { to: "/admin/testimonials", label: "Testimonials", icon: <MessageSquare size={18} /> },
   { to: "/admin/partners", label: "Partners", icon: <Briefcase size={18} /> },
   { to: "/admin/gallery", label: "Gallery", icon: <Images size={18} /> },
@@ -131,7 +132,7 @@ function Sidebar({ onClose }: { onClose?: () => void }) {
             wordBreak: "break-all",
           }}
         >
-          {user.email}
+          {user.name || user.email}
           <span
             style={{
               marginLeft: "0.375rem",
@@ -186,6 +187,101 @@ function Sidebar({ onClose }: { onClose?: () => void }) {
 
 function AdminShell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const { user, logout } = useAdminAuth();
+
+  if (user.role !== "organizer") {
+    return (
+      <div
+        style={{
+          minHeight: "100dvh",
+          background: DARK,
+          color: "white",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: "1.5rem",
+        }}
+      >
+        <meta name="robots" content="noindex, nofollow" />
+        <div
+          style={{
+            maxWidth: 440,
+            width: "100%",
+            background: SIDEBAR_BG,
+            border: "1px solid rgba(103,163,177,0.25)",
+            borderRadius: "1.25rem",
+            padding: "2rem",
+            textAlign: "center",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: "1rem",
+          }}
+        >
+          <div
+            style={{
+              width: 52,
+              height: 52,
+              borderRadius: "50%",
+              background: "rgba(239,68,68,0.14)",
+              color: "#fca5a5",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <ShieldAlert size={26} />
+          </div>
+          <h1 style={{ fontFamily: "var(--font-serif)", fontSize: "1.6rem", color: "var(--color-ice)" }}>
+            Organizer Access Required
+          </h1>
+          <p style={{ fontSize: "0.875rem", color: "rgba(255,255,255,0.65)", lineHeight: 1.5 }}>
+            You are signed in as <strong style={{ color: "white" }}>{user.email}</strong> ({user.role}).
+            You do not have permission to access organizer admin resources.
+          </p>
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.625rem", width: "100%", marginTop: "0.5rem" }}>
+            <Link
+              to="/check-in"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "0.5rem",
+                background: "var(--color-ice)",
+                color: DARK,
+                padding: "0.75rem 1rem",
+                borderRadius: "0.75rem",
+                fontWeight: 600,
+                fontSize: "0.9rem",
+                textDecoration: "none",
+              }}
+            >
+              <QrCode size={18} /> Go to Check-in &amp; Walk-in
+            </Link>
+            <button
+              type="button"
+              onClick={() => void logout()}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "0.5rem",
+                background: "transparent",
+                color: "rgba(255,255,255,0.65)",
+                border: "1px solid rgba(255,255,255,0.15)",
+                padding: "0.65rem 1rem",
+                borderRadius: "0.75rem",
+                fontSize: "0.85rem",
+                cursor: "pointer",
+              }}
+            >
+              <LogOut size={16} /> Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={{ display: "flex", minHeight: "100dvh", background: DARK, color: "white" }}>
@@ -193,10 +289,7 @@ function AdminShell() {
       <meta name="robots" content="noindex, nofollow" />
 
       {/* Desktop sidebar */}
-      <div
-        style={{ display: "flex", flexShrink: 0 }}
-        className="hidden md:flex"
-      >
+      <div className="hidden md:flex shrink-0">
         <Sidebar />
       </div>
 
@@ -228,14 +321,10 @@ function AdminShell() {
         {/* Top bar (mobile) */}
         <header
           style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "1rem",
-            padding: "0.875rem 1.25rem",
             background: SIDEBAR_BG,
             borderBottom: "1px solid rgba(103,163,177,0.12)",
           }}
-          className="flex md:hidden"
+          className="flex md:hidden items-center gap-3 px-4 py-3"
         >
           <button
             id="admin-menu-btn"
@@ -272,7 +361,7 @@ function AdminShell() {
         </header>
 
         {/* Page content */}
-        <main style={{ flex: 1, padding: "1.5rem", overflowY: "auto" }}>
+        <main className="flex-1 p-4 sm:p-6 overflow-y-auto min-w-0">
           <Outlet />
         </main>
       </div>

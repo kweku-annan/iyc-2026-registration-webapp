@@ -51,6 +51,7 @@ export function AdminUsersPage() {
   const updateMutation = useUpdateUser(csrfToken);
   const deleteMutation = useDeleteUser(csrfToken);
 
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -72,7 +73,12 @@ export function AdminUsersPage() {
     e.preventDefault();
     setFormError("");
 
+    const trimmedName = name.trim();
     const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedName || trimmedName.length < 2) {
+      setFormError("Full name is required (minimum 2 characters).");
+      return;
+    }
     if (!trimmedEmail || !password) {
       setFormError("Email and password are required.");
       return;
@@ -83,13 +89,14 @@ export function AdminUsersPage() {
     }
 
     try {
-      await createMutation.mutateAsync({ email: trimmedEmail, password, role });
+      await createMutation.mutateAsync({ name: trimmedName, email: trimmedEmail, password, role });
+      setName("");
       setEmail("");
       setPassword("");
       setShowPassword(false);
       await queryClient.invalidateQueries({ queryKey: ["admin-users"] });
       notify(
-        `${role === "organizer" ? "Organizer" : "Volunteer"} account created for ${trimmedEmail}.`,
+        `${role === "organizer" ? "Organizer" : "Volunteer"} account created for ${trimmedName}.`,
         "success"
       );
     } catch (err) {
@@ -264,6 +271,26 @@ export function AdminUsersPage() {
 
               <div>
                 <label
+                  htmlFor="staff-name"
+                  style={{ display: "block", fontSize: "0.8rem", color: "rgba(255,255,255,0.7)", marginBottom: "0.35rem" }}
+                >
+                  Full Name *
+                </label>
+                <input
+                  id="staff-name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Ama Mensah"
+                  minLength={2}
+                  maxLength={150}
+                  style={INPUT_STYLE}
+                  required
+                />
+              </div>
+
+              <div>
+                <label
                   htmlFor="staff-email"
                   style={{ display: "block", fontSize: "0.8rem", color: "rgba(255,255,255,0.7)", marginBottom: "0.35rem" }}
                 >
@@ -383,7 +410,7 @@ export function AdminUsersPage() {
               </div>
             ) : (
               <div style={{ overflowX: "auto" }}>
-                <table className="w-full text-left" style={{ borderCollapse: "collapse" }}>
+                <table className="w-full text-left" style={{ borderCollapse: "collapse", minWidth: 580 }}>
                   <thead style={{ background: "rgba(255,255,255,0.06)" }}>
                     <tr>
                       <th style={{ padding: "0.875rem 1rem", fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "0.05em", color: "rgba(255,255,255,0.6)" }}>
@@ -412,8 +439,8 @@ export function AdminUsersPage() {
                           style={{ borderTop: "1px solid rgba(255,255,255,0.08)" }}
                         >
                           <td style={{ padding: "0.875rem 1rem", fontSize: "0.875rem" }}>
-                            <div style={{ fontWeight: 500, color: "white", display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
-                              <span>{u.email}</span>
+                            <div style={{ fontWeight: 600, color: "white", display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                              <span>{u.name || u.email}</span>
                               {isSelf && (
                                 <span
                                   style={{
@@ -428,6 +455,11 @@ export function AdminUsersPage() {
                                 </span>
                               )}
                             </div>
+                            {u.name && (
+                              <div style={{ fontSize: "0.75rem", color: "rgba(255,255,255,0.6)", marginTop: "0.1rem" }}>
+                                {u.email}
+                              </div>
+                            )}
                             <div style={{ fontSize: "0.72rem", color: "rgba(255,255,255,0.4)", marginTop: "0.15rem" }}>
                               Added {new Date(u.created_at).toLocaleDateString()}
                             </div>
