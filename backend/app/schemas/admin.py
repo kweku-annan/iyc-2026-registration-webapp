@@ -78,3 +78,31 @@ class UserUpdate(BaseModel):
     role: Literal["organizer", "volunteer"] | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=6)
+
+
+class BroadcastSmsRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=480)
+    audience: Literal["all", "checked_in", "not_checked_in"] = "all"
+
+
+class BroadcastSmsResponse(BaseModel):
+    total_recipients: int
+    sent: int
+    failed: int
+    detail: str
+
+
+class BroadcastSmsLogItem(BaseModel):
+    model_config = {"from_attributes": True}
+    id: int
+    registration_id: int | None
+    to_phone: str
+    status: str
+    created_at: datetime
+
+
+class BroadcastSmsSummaryResponse(BaseModel):
+    total_all: int
+    total_checked_in: int
+    total_not_checked_in: int
+    recent_logs: list[BroadcastSmsLogItem]

@@ -18,13 +18,18 @@ from app.core.dependencies import require_organizer, verify_csrf
 from app.core.exceptions import AppError
 from app.models.registration import Registration
 from app.models.settings import Settings
+from app.models.sms_log import SmsLog
 from app.models.testimonial import Testimonial
 from app.models.partner import Partner
 from app.models.user import User
 from app.core.security import hash_password
+from app.services.sms import send_sms
 from app.schemas.admin import (
     AdminRegistrationResponse,
     AdminStatsResponse,
+    BroadcastSmsRequest,
+    BroadcastSmsResponse,
+    BroadcastSmsSummaryResponse,
     PaginatedRegistrations,
     SettingsUpdate,
     UserAdminResponse,
@@ -509,3 +514,87 @@ def upload_image(file: UploadFile = File(...)):
         buffer.write(data)
 
     return {"url": f"/uploads/{filename}"}
+
+
+# ── Broadcast SMS ─────────────────────────────────────────────────────────────
+
+def _format_broadcast_message(template: str, first_name: str) -> str:
+    """Personalize a broadcast SMS with the registrant's first name."""
+    clean_name = first_name.strip() or "Friend"
+    clean_body = template.strip()
+    if "{first_name}" in clean_body:
+        return clean_body.replace("{first_name}", clean_name)
+    return f"Hi {clean_name},\n{clean_body}"
+
+
+@router.get("/sms/broadcast/summary", response_model=BroadcastSmsSummaryResponse)
+def get_broadcast_sms_summary(db: Session = Depends(get_db)):  # noqa: B008
+    """Return eligible recipient counts by audience and recent broadcast SMS logs."""
+    active_filter = ~Registration.phone_e164.startswith("anon-")
+
+    total_all = db.execute(
+        select(func.count(Registration.id)).where(active_filter)
+    ).scalar() or 0
+    total_checked_in = db.execute(
+        select(func.count(Registration.id)).where(active_filter, Registration.checked_in_at.is_not(None))
+    ).scalar() or 0
+    total_not_checked_in = db.execute(
+        select(func.count(Registration.id)).where(active_filter, Registration.checked_in_at.is_(None))
+    ).scalar() or 0
+
+    recent_logs = db.execute(
+        select(SmsLog)
+        .where(SmsLog.template == "broadcast")
+        .order_by(SmsLog.created_at.desc())
+        .limit(20)
+    ).scalars().all()
+
+    return BroadcastSmsSummaryResponse(
+        total_all=total_all,
+        total_checked_in=total_checked_in,
+        total_not_checked_in=total_not_checked_in,
+        recent_logs=recent_logs,
+    )
+
+
+@router.post("/sms/broadcast", response_model=BroadcastSmsResponse, dependencies=[Depends(verify_csrf)])
+def send_broadcast_sms(
+    payload: BroadcastSmsRequest,
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    """Send a personalized broadcast SMS (including first name) to registrants."""
+    if not payload.message.strip():
+        raise AppError("Message cannot be empty.", code="empty_message", status_code=400)
+
+    stmt = select(Registration).where(~Registration.phone_e164.startswith("anon-"))
+    if payload.audience == "checked_in":
+        stmt = stmt.where(Registration.checked_in_at.is_not(None))
+    elif payload.audience == "not_checked_in":
+        stmt = stmt.where(Registration.checked_in_at.is_(None))
+
+    recipients = db.execute(stmt.order_by(Registration.id.asc())).scalars().all()
+    if not recipients:
+        raise AppError("No eligible recipients found for this audience.", code="no_recipients", status_code=400)
+
+    sent = 0
+    failed = 0
+    for reg in recipients:
+        personalized = _format_broadcast_message(payload.message, reg.first_name)
+        result = send_sms(
+            db=db,
+            to_phone=reg.phone_e164,
+            template="broadcast",
+            message=personalized,
+            registration_id=reg.id,
+        )
+        if result.status == "sent":
+            sent += 1
+        else:
+            failed += 1
+
+    return BroadcastSmsResponse(
+        total_recipients=len(recipients),
+        sent=sent,
+        failed=failed,
+        detail=f"Broadcast finished: {sent} sent, {failed} failed.",
+    )

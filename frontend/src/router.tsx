@@ -21,6 +21,7 @@ import { AdminTestimonialsPage } from "./pages/admin/AdminTestimonialsPage";
 import { AdminPartnersPage } from "./pages/admin/AdminPartnersPage";
 import { AdminUsersPage } from "./pages/admin/AdminUsersPage";
 import { AdminGalleryPage } from "./pages/admin/AdminGalleryPage";
+import { AdminBroadcastSmsPage } from "./pages/admin/AdminBroadcastSmsPage";
 
 function Root() {
   return (
@@ -130,6 +131,10 @@ export const router = createBrowserRouter([
       {
         path: "users",
         element: <AdminUsersPage />,
+      },
+      {
+        path: "broadcast-sms",
+        element: <AdminBroadcastSmsPage />,
       },
       {
         path: "settings",

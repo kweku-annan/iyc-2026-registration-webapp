@@ -779,3 +779,65 @@ export function useDeleteGalleryPhoto(csrfToken?: string) {
   });
 }
 
+// ── Broadcast SMS ────────────────────────────────────────────────────────────
+
+export type BroadcastAudience = "all" | "checked_in" | "not_checked_in";
+
+export interface BroadcastSmsLogItem {
+  id: number;
+  registration_id: number | null;
+  to_phone: string;
+  status: string;
+  created_at: string;
+}
+
+export interface BroadcastSmsSummaryResponse {
+  total_all: number;
+  total_checked_in: number;
+  total_not_checked_in: number;
+  recent_logs: BroadcastSmsLogItem[];
+}
+
+export interface BroadcastSmsResponse {
+  total_recipients: number;
+  sent: number;
+  failed: number;
+  detail: string;
+}
+
+export function useBroadcastSmsSummary(csrfToken: string | null) {
+  return useQuery<BroadcastSmsSummaryResponse, Error>({
+    queryKey: ["admin-broadcast-sms-summary"],
+    queryFn: () =>
+      fetch(`${import.meta.env.VITE_API_URL ?? "http://localhost:8000"}/admin/sms/broadcast/summary`, {
+        credentials: "include",
+        headers: { "X-CSRF-Token": csrfToken ?? "" },
+      }).then(async (res) => {
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({ detail: res.statusText }));
+          throw new HttpError(res.status, body);
+        }
+        return res.json();
+      }),
+    enabled: !!csrfToken,
+  });
+}
+
+export function useSendBroadcastSms(csrfToken: string) {
+  return useMutation<BroadcastSmsResponse, HttpError, { message: string; audience: BroadcastAudience }>({
+    mutationFn: (payload) =>
+      fetch(`${import.meta.env.VITE_API_URL ?? "http://localhost:8000"}/admin/sms/broadcast`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "X-CSRF-Token": csrfToken, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).then(async (res) => {
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({ detail: res.statusText }));
+          throw new HttpError(res.status, body);
+        }
+        return res.json();
+      }),
+  });
+}
+
